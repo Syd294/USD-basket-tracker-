@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>USD Basket Tracker</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--tx:#14171c;--mu:#6b7280;--bd:#e3e6ea;--g:#12a150;--r:#d92d20;--a:#b7791f;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1013;--card:#171a1f;--tx:#eceef1;--mu:#8b93a0;--bd:#262a31;--g:#32d583;--r:#f97066;--a:#fdb022}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom))}
+.wrap{max-width:560px;margin:0 auto;display:grid;gap:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px}
+.lbl{font-size:11px;letter-spacing:.08em;color:var(--mu);margin-bottom:8px}
+.hero{text-align:center}
+.bias{font-size:40px;font-weight:800;letter-spacing:.02em}
+.sub{color:var(--mu);margin-top:2px}
+.st{display:flex;justify-content:center;gap:6px;align-items:center;font-size:12px;color:var(--mu);margin-top:10px}
+#dot{width:8px;height:8px;border-radius:50%;background:var(--a);display:inline-block}
+.row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:9px 0;border-top:1px solid var(--bd)}
+.row:first-of-type{border-top:0}
+.pair{font-weight:700}
+.pair small{font-weight:400;color:var(--mu);margin-left:6px}
+.px{text-align:right;font-variant-numeric:tabular-nums}
+.chg{font-size:13px;font-variant-numeric:tabular-nums}
+.chip{justify-self:end;font-size:12px;font-weight:700;padding:1px 8px;border-radius:99px;border:1px solid currentColor}
+.bar{grid-column:1/-1;height:3px;border-radius:2px;background:var(--bd);overflow:hidden}
+.bar i{display:block;height:100%}
+.up{color:var(--g)}.dn{color:var(--r)}.fl{color:var(--mu)}
+#chart{display:block;background:transparent;border-radius:8px}
+.log{font-size:12px;color:var(--mu);margin-top:8px;display:grid;gap:2px}
+summary{cursor:pointer;font-weight:600}
+details label{display:block;font-size:12px;color:var(--mu);margin-top:10px}
+input{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit}
+button{padding:8px 14px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit;margin:10px 8px 0 0}
+details label.chk{display:flex;gap:8px;align-items:center;color:var(--tx);font-size:14px}
+input[type=checkbox]{width:auto}
+.note{font-size:12px;color:var(--mu);margin:0 4px}
+.flash{animation:fl 1.2s ease 2}
+@keyframes fl{50%{box-shadow:0 0 0 4px var(--a)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card hero" id="hero">
+    <div class="lbl">USD BASKET BIAS</div>
+    <div class="bias" id="bias">WAIT</div>
+    <div class="sub"><span id="score">Loading…</span></div>
+    <div class="sub" id="since" style="font-size:12px"></div>
+    <div class="st"><i id="dot"></i><span id="st">Connecting…</span><span id="upd"></span></div>
+  </div>
+
+  <div class="card">
+    <div class="lbl">COMPONENTS · CHANGE VS 1 HOUR AGO</div>
+    <div id="rows"></div>
+  </div>
+
+  <div class="card">
+    <div class="lbl">STRONG (GREEN) VS WEAK (RED) PAIRS</div>
+    <svg id="chart" viewBox="0 0 300 110" width="100%"></svg>
+    <div class="log" id="log"></div>
+  </div>
+
+  <details class="card">
+    <summary>Settings</summary>
+    <label>Minimum 1h move to count (%)</label><input id="min" type="number" step="0.01" min="0" inputmode="decimal">
+    <label>Hold the bias this long before alerting (seconds)</label><input id="hold" type="number" step="10" min="0" inputmode="numeric">
+    <label class="chk"><input id="awake" type="checkbox"> Keep screen on</label>
+  </details>
+
+  <details class="card">
+    <summary>Alerts (Telegram)</summary>
+    <label>Bot token</label><input id="tok" type="password" autocomplete="off" placeholder="123456:ABC…">
+    <label>Chat ID</label><input id="chat" inputmode="numeric" placeholder="e.g. 123456789">
+    <button id="save">Save</button><button id="test">Send test</button><button id="notif">Enable notifications</button>
+    <div class="note" id="tgmsg" style="margin-top:8px"></div>
+    <div class="note" style="margin-top:8px">Alerts fire when BUY or SELL has held for the set time, at most once per 10 minutes, and only while prices are live. The token stays in this browser only. The page must stay open to alert, so a PC browser tab is more reliable than a phone.</div>
+  </details>
+
+  <p class="note">Rule: a pair is USD strong if it moves that way by at least the minimum move in 1 hour (EUR, GBP, AUD falling; JPY, CHF rising), USD weak if it moves the other way, otherwise flat. 4+ strong = BUY USD, 4+ weak = SELL USD, anything else = WAIT. Bias filter only, not a trade signal.</p>
+</div>
+
+<script>
+const PAIRS=[
+ {s:'frxEURUSD',n:'EUR/USD',w:30,base:false},
+ {s:'frxGBPUSD',n:'GBP/USD',w:20,base:false},
+ {s:'frxUSDJPY',n:'USD/JPY',w:20,base:true},
+ {s:'frxAUDUSD',n:'AUD/USD',w:15,base:false},
+ {s:'frxUSDCHF',n:'USD/CHF',w:15,base:true}
+];
+const ENDPOINTS=[
+ 'wss://api.derivws.com/trading/v1/options/ws/public',
+ 'wss://ws.derivws.com/websockets/v3?app_id=1089'
+];
+const $=id=>document.getElementById(id);
+const store={
+ get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}},
+ set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+};
+const st={};PAIRS.forEach(p=>st[p.s]={px:null,ref:null,dec:p.n.includes('JPY')?3:5});
+let ws=null,ep=0,lastTick=0,lastBias=null,lastAlert=store.get('lastAlert',0),lastPush=0;
+let hist=store.get('hist2',[]).filter(h=>h.t>Date.now()-864e5);
+let log=store.get('log',[]);
+
+/* ---------- data feed ---------- */
+function connect(){
+ let got=false,sock;
+ try{sock=new WebSocket(ENDPOINTS[ep])}catch(e){return setTimeout(connect,3000)}
+ ws=sock;
+ const fb=setTimeout(()=>{if(!got)sock.close()},8000);
+ sock.onopen=()=>{requestRefs();PAIRS.forEach(p=>sock.send(JSON.stringify({ticks:p.s,subscribe:1})))};
+ sock.onmessage=e=>{
+  let m;try{m=JSON.parse(e.data)}catch(x){return}
+  if(m.error){console.warn(m.error);return}
+  if(m.msg_type==='tick'&&m.tick){got=true;onTick(m.tick)}
+  else if(m.msg_type==='history'){
+   const sym=(m.echo_req&&m.echo_req.ticks_history)||(PAIRS[(m.req_id||0)-1]||{}).s;
+   const pr=m.history&&m.history.prices;
+   if(st[sym]&&pr&&pr.length)st[sym].ref=+pr[pr.length-1];
+  }
+ };
+ sock.onclose=()=>{
+  clearTimeout(fb);
+  if(ws!==sock)return;
+  if(!got)ep=(ep+1)%ENDPOINTS.length;   // try the other endpoint
+  setTimeout(connect,3000);
+ };
+ sock.onerror=()=>{};
+}
+function requestRefs(){
+ if(!ws||ws.readyState!==1)return;
+ const end=Math.floor(Date.now()/1000)-3600;
+ PAIRS.forEach((p,i)=>ws.send(JSON.stringify({ticks_history:p.s,end,count:1,style:'ticks',req_id:i+1})));
+}
+function onTick(t){
+ const q=st[t.symbol];if(!q)return;
+ q.px=+t.quote;if(t.pip_size)q.dec=t.pip_size;lastTick=Date.now();
+}
+
+/* ---------- scoring ---------- */
+const S=Object.assign({min:0.05,hold:60,awake:false},store.get('set',{}));
+let shown=null,since=0,alertedFor=0,wl=null;
+function calc(){
+ let strong=0,weak=0,flat=0,ready=0,ws=0,ww=0;
+ const rows=PAIRS.map(p=>{
+  const q=st[p.s];let ch=null,dir=0;
+  if(q.px!=null&&q.ref!=null){
+   ready++;ch=(q.px-q.ref)/q.ref*100;
+   if(Math.abs(ch)>=S.min)dir=(p.base?ch>0:ch<0)?1:-1;
+   if(dir>0){strong++;ws+=p.w}else if(dir<0){weak++;ww+=p.w}else flat++;
+  }
+  return{p,q,ch,dir};
+ });
+ let bias='WAIT';
+ if(ready===PAIRS.length)bias=strong>=4?'BUY':weak>=4?'SELL':'WAIT';
+ return{rows,strong,weak,flat,ready,ws,ww,bias};
+}
+
+/* ---------- render ---------- */
+function render(){
+ const c=calc(),now=Date.now(),live=now-lastTick<20000,all=c.ready===PAIRS.length;
+ const col={BUY:'var(--g)',SELL:'var(--r)',WAIT:'var(--a)'}[c.bias];
+ $('bias').textContent=c.bias==='WAIT'?'WAIT':c.bias+' USD';
+ $('bias').style.color=col;
+ $('score').textContent=all?'Strong '+c.strong+' · Weak '+c.weak+' · Flat '+c.flat:'Loading '+c.ready+'/'+PAIRS.length+' pairs…';
+ $('since').textContent=all?'Weighted '+c.ws+'% strong · '+c.ww+'% weak · since '+new Date(since||now).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';
+ $('dot').style.background=live?'var(--g)':'var(--a)';
+ $('st').textContent=live?'Live':(ws&&ws.readyState===1?'Connected, waiting for ticks (market closed?)':'Connecting…');
+ $('upd').textContent=lastTick?' · '+new Date(lastTick).toLocaleTimeString():'';
+ $('rows').innerHTML=c.rows.map(r=>{
+  const px=r.q.px==null?'–':r.q.px.toFixed(r.q.dec);
+  const chg=r.ch==null?'–':(r.ch>=0?'+':'')+r.ch.toFixed(3)+'%';
+  const cls=r.ch==null||r.dir===0?'fl':r.dir>0?'up':'dn';
+  const chip=r.ch==null?'':r.dir===0?'Flat':r.dir>0?'USD strong':'USD weak';
+  const bc=r.dir>0?'g':r.dir<0?'r':'bd';
+  return `<div class="row"><div class="pair">${r.p.n}<small>${r.p.w}%</small></div><div class="px">${px}</div>
+   <div class="chg ${cls}">${chg}</div><div class="chip ${cls}">${chip}</div>
+   <div class="bar"><i style="width:${r.p.w*3}%;background:var(--${bc})"></i></div></div>`;
+ }).join('');
+ if(all&&live){
+  if(now-lastPush>=30000){hist.push({t:now,s:c.strong,w:c.weak});hist=hist.slice(-960);store.set('hist2',hist);lastPush=now}
+  if(c.bias!==shown){
+   const first=shown===null;shown=c.bias;since=now;
+   if(first)alertedFor=since;   // no alert for the state found on page load
+   else{log.unshift({t:now,m:c.bias==='WAIT'?'Back to WAIT':c.bias+' USD · strong '+c.strong+' / weak '+c.weak});log=log.slice(0,20);store.set('log',log)}
+  }
+  if(c.bias!=='WAIT'&&alertedFor!==since&&now-since>=S.hold*1000&&now-lastAlert>=600000){
+   alertedFor=since;lastAlert=now;store.set('lastAlert',now);
+   notify('USD Basket: '+c.bias+' USD · strong '+c.strong+', weak '+c.weak+', weighted '+(c.bias==='BUY'?c.ws:c.ww)+'%');
+  }
+ }
+ drawChart();
+ $('log').innerHTML=log.slice(0,6).map(l=>`<div>${new Date(l.t).toLocaleString()} · ${l.m}</div>`).join('');
+}
+function drawChart(){
+ const W=300,H=110,pad=8,n=hist.length,y=v=>H-pad-(v/5)*(H-2*pad);
+ let g=`<line x1="0" x2="${W}" y1="${y(4)}" y2="${y(4)}" stroke="var(--mu)" stroke-dasharray="3 3" opacity=".6"/><text x="${W-2}" y="${y(4)-3}" text-anchor="end" font-size="8" fill="var(--mu)">4 = trigger</text>`;
+ if(n>1){
+  const x=i=>pad+i/(n-1)*(W-2*pad);
+  const path=(k,c)=>`<path d="${hist.map((h,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(h[k]).toFixed(1)).join('')}" fill="none" stroke="var(${c})" stroke-width="1.8" stroke-linejoin="round"/>`;
+  g+=path('s','--g')+path('w','--r');
+ }else g+=`<text x="150" y="62" text-anchor="middle" font-size="11" fill="var(--mu)">History builds as the page stays open</text>`;
+ $('chart').innerHTML=g;
+}
+
+/* ---------- alerts ---------- */
+function notify(msg){
+ $('hero').classList.remove('flash');void $('hero').offsetWidth;$('hero').classList.add('flash');
+ try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}
+ try{if('Notification' in window&&Notification.permission==='granted')new Notification(msg)}catch(e){}
+ tg(msg);
+}
+async function awake(on){
+ try{if(on&&'wakeLock' in navigator){wl=await navigator.wakeLock.request('screen')}else if(wl){await wl.release();wl=null}}catch(e){}
+}
+$('min').value=S.min;$('hold').value=S.hold;$('awake').checked=S.awake;
+['min','hold','awake'].forEach(id=>$(id).onchange=()=>{
+ S.min=Math.max(0,parseFloat($('min').value)||0);S.hold=Math.max(0,parseInt($('hold').value)||0);S.awake=$('awake').checked;
+ store.set('set',S);awake(S.awake);render();
+});
+if(S.awake)awake(true);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.awake)awake(true)});
+async function tg(text){
+ const c=store.get('tg',{});if(!c.token||!c.chat)return false;
+ try{
+  const r=await fetch('https://api.telegram.org/bot'+c.token+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:c.chat,text})});
+  return r.ok;
+ }catch(e){return false}
+}
+const cfg=store.get('tg',{});$('tok').value=cfg.token||'';$('chat').value=cfg.chat||'';
+$('save').onclick=()=>{store.set('tg',{token:$('tok').value.trim(),chat:$('chat').value.trim()});$('tgmsg').textContent='Saved.'};
+$('test').onclick=async()=>{$('save').click();$('tgmsg').textContent='Sending…';
+ $('tgmsg').textContent=(await tg('USD Basket Tracker test alert'))?'Test sent.':'Failed. Check the token and chat ID, and that you pressed Start in the bot chat.'};
+$('notif').onclick=()=>{if('Notification' in window)Notification.requestPermission().then(p=>$('tgmsg').textContent='Notifications: '+p)};
+
+/* ---------- go ---------- */
+connect();
+setInterval(requestRefs,60000);   // keep the "1 hour ago" reference rolling
+setInterval(render,5000);         // re-score every 5 seconds
+setTimeout(render,1500);
+</script>
+</body>
+</html>
